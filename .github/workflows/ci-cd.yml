@@ -1,0 +1,73 @@
+name: Wisecow CI and deployment
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: wisecow-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test-build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Python tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Build immutable container image
+        shell: bash
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          docker build --tag "ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" .
+      - name: Create local Kubernetes cluster
+        uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: wisecow-ci
+          wait: 120s
+      - name: Deploy built image with ephemeral TLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          kind load docker-image "$IMAGE" --name wisecow-ci
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost' \
+            -keyout "$RUNNER_TEMP/wisecow-key.pem" -out "$RUNNER_TEMP/wisecow-cert.pem"
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n wisecow create secret tls wisecow-tls \
+            --cert "$RUNNER_TEMP/wisecow-cert.pem" --key "$RUNNER_TEMP/wisecow-key.pem" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          sed "s|image: wisecow:local|image: $IMAGE|" k8s/deployment.yaml | kubectl apply -f -
+          kubectl apply -f k8s/service.yaml
+          kubectl -n wisecow rollout status deployment/wisecow --timeout=180s
+      - name: Verify HTTPS and real Wisecow output
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl -n wisecow port-forward service/wisecow 8443:443 > "$RUNNER_TEMP/pf.log" 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for n in {1..20}; do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/wisecow-cert.pem" https://localhost:8443/healthz; then break; fi
+            sleep 1
+          done
+          python3 scripts/application_health.py https://localhost:8443/healthz --ca-file "$RUNNER_TEMP/wisecow-cert.pem"
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/wisecow-cert.pem" https://localhost:8443/ | grep -F '<pre>'
+      - name: Upload image to GHCR
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          docker logout ghcr.io
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n wisecow get pods,svc || true
+          kubectl -n wisecow describe deployment wisecow || true
