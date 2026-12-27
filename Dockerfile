@@ -1,4 +1,5 @@
 FROM python:3.12-slim-bookworm
+LABEL org.opencontainers.image.source="https://github.com/Veeresh-h9/AccuKnox-assignment" org.opencontainers.image.licenses="Apache-2.0"
 RUN apt-get update && apt-get install -y --no-install-recommends fortune-mod fortunes-min cowsay \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 wisecow \
