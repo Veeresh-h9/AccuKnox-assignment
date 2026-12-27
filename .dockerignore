@@ -1,0 +1,11 @@
+.git
+.github
+tests
+scripts
+k8s
+upstream
+*.pem
+*.key
+*.crt
+.env
+__pycache__
