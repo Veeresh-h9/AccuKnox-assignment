@@ -9,7 +9,7 @@ The provided Apache-2.0-licensed [Wisecow](https://github.com/nyrahul/wisecow) s
 - Docker: non-root UID 10001; Debian slim; only fortune/cowsay dependencies.
 - Kubernetes: two replicas, resource limits, read-only filesystem, startup-independent readiness and liveness checks, a TLS Secret, and ClusterIP service on 443.
 - HTTPS: application loads certificate and key from a mounted Kubernetes secret; minimum TLS 1.2. The CI client validates the certificate.
-- CI/CD: tests, builds, deploys to a disposable Kind cluster, verifies HTTPS and app output, and pushes SHA-tagged images to GHCR for repository pushes. On main, optional persistent-cluster deployment runs after the image is pushed.
+- CI/CD: tests, builds, deploys to a disposable Kind cluster, verifies HTTPS and app output, and pushes SHA-tagged images to GHCR for repository pushes. The Kubernetes deployment occurs in the disposable CI cluster; no persistent cloud infrastructure is created.
 
 ## Run locally
 
@@ -58,7 +58,7 @@ Cleanup: `kind delete cluster --name wisecow`.
 
 The workflow is `.github/workflows/ci-cd.yml`. It uses the GitHub token with package write permission to push the image to GHCR. The application is deployed to a disposable Kind cluster and validated in the same run. Public repo visibility is not automatically equivalent to GHCR package visibility: set the package public or configure an image pull secret for the target cluster.
 
-For **optional persistent deployment**, provision the `wisecow` namespace, `wisecow-tls` secret and a least-privilege service account with access only to manage the relevant Deployment and Service in that namespace. Store the base64 encoding of its kubeconfig as a repository Actions secret `KUBE_CONFIG_B64` and ensure the target API is reachable from the runner. On pushes to main, the workflow deploys the immutable image tag and verifies rollout. No cloud cluster, credentials, DNS, or certificates are committed. Rotate TLS secrets and restart deployment pods as appropriate.
+For a persistent environment, an authorized operator can apply the same manifests with the published SHA-tagged image and an independently provisioned TLS Secret. Configure namespace-only access and a trusted certificate for the target environment. The included workflow does not deploy to a permanent cluster or use cloud credentials.
 
 ## Problem 2 — System health monitoring
 
